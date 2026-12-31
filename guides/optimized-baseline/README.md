@@ -285,7 +285,9 @@ export ACCELERATOR_VALUES="-f ${REPO_ROOT}/guides/recipes/router/features/sim.va
 <details open>
 <summary><b>Standalone Mode</b></summary>
 
-This deploys the llm-d Router in [Standalone Mode](../../docs/architecture/router/proxy.md) with an Envoy sidecar (default):
+This deploys the llm-d Router in [Standalone Mode](../../docs/architecture/router/proxy.md) with an Envoy sidecar (default).
+If Higress supplies a trusted routing key, you can enable
+[session affinity](#session-affinity-behind-higress) with an extra Helm values file.
 
 <!-- guide:deploy.standalone start -->
 ```bash
@@ -650,6 +652,38 @@ kubectl delete namespace ${NAMESPACE}
 <!-- guide:cleanup.rest end -->
 
 ## Tuning
+
+### Session affinity behind Higress
+
+Use the [Higress overlay](router/higress.values.yaml) with the standalone Envoy
+router and the standard GPU vLLM or SGLang profile. Route the gateway's OpenAI
+chat traffic to `http://${GUIDE_NAME}-epp.${NAMESPACE}.svc:80/v1/chat/completions`.
+Keep the Service internal. At the gateway, strip client-supplied
+`X-SMG-Routing-Key` values and forward a single opaque key scoped to the
+authenticated caller and conversation. Omit the header when no key is available.
+The router uses only this header for affinity. Never put credentials in it.
+
+Append `-f "${REPO_ROOT}/guides/optimized-baseline/router/higress.values.yaml"`
+after the baseline values in the standalone Helm command. The overlay selects a
+complete EPP profile. Apply any custom prefix calibration to that profile and
+avoid combining it with accelerator-specific plugin overrides.
+
+The Alpha session scorer prefers the bound pod among the candidates left by
+the prefix filter. New, missing and empty keys leave the choice to token load.
+Below the token scorer's cap, a projected load difference greater than 4,096
+tokens outweighs the preference. This is a starting point for tuning. A busy
+pod can shed a turn and retain its binding. If the pod leaves the candidate
+set, the binding moves to the selected pod. Bindings live in one EPP replica
+and expire after five idle minutes, subject to the sweep interval.
+
+To check placement, send several short, sequential chat turns through the
+gateway on an otherwise idle pool with two ready pods. Keep the gateway key
+stable and vary the prompt prefix to isolate the session signal. Compare the
+`upstream` field in the `envoy-proxy` access logs across turns. Check that a
+request without a key still succeeds. To revert, run `helm upgrade --reset-values`
+with the original values and omit the overlay.
+
+### Model server settings
 
 <!-- tabs:start group=engine -->
 <details>

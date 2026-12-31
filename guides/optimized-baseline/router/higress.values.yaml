@@ -1,0 +1,36 @@
+## Apply after optimized-baseline.values.yaml for the standalone Router behind Higress.
+## The Service, model selector and single EPP replica come from the baseline.
+router:
+  epp:
+    flags:
+      # The session-affinity scorer is Alpha.
+      allow-experimental-plugins: true
+    pluginsConfigFile: higress-plugins.yaml
+    pluginsCustomConfig:
+      higress-plugins.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        plugins:
+        - type: approx-prefix-cache-producer
+        - type: inflight-load-producer
+        - type: prefix-cache-affinity-filter
+        - type: token-load-scorer
+          parameters:
+            queueThresholdTokens: 4194304
+        - type: session-affinity-scorer
+          parameters:
+            strategy: session_id
+            sessionIdConfig:
+              sources:
+              - header: x-smg-routing-key
+              evictionTtlSeconds: 300
+              evictionSweepSeconds: 10
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - pluginRef: prefix-cache-affinity-filter
+          # Before clipping, one affinity point offsets 4194304 / 1024 tokens.
+          - pluginRef: token-load-scorer
+            weight: 1024
+          - pluginRef: session-affinity-scorer
+            weight: 1
